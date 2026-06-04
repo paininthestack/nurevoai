@@ -1,11 +1,15 @@
 import { z } from "zod";
 
+// TODO — when switching back to Anthropic, replace GROQ_API_KEY with:
+//   ANTHROPIC_API_KEY: z.string().startsWith("sk-ant-"),
+// See lib/ai/groq.ts for the full migration checklist.
+
 const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
   AUTH_SECRET: z.string().min(32),
   AUTH_LINKEDIN_ID: z.string().min(1),
   AUTH_LINKEDIN_SECRET: z.string().min(1),
-  ANTHROPIC_API_KEY: z.string().startsWith("sk-ant-"),
+  GROQ_API_KEY: z.string().startsWith("gsk_"),
   NEXTAUTH_URL: z.string().url(),
 });
 

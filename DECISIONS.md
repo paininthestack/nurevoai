@@ -42,13 +42,35 @@ synchronously on the first API call after expiry.
 
 ---
 
-## Streaming Strategy (Phase 4)
+## AI Provider: Groq (temporary — migrate to Anthropic)
 
-**Decision:** Anthropic streaming → Next.js Route Handler → browser via
-`ReadableStream` + `text/event-stream`. The route handler exports
-`runtime = 'nodejs'` and `dynamic = 'force-dynamic'` to prevent Vercel edge buffering.
-The fetch `AbortSignal` is forwarded to the Anthropic stream to cancel on client
-navigation.
+**Decision:** Using **Groq** (`llama-3.3-70b-versatile`) as the AI provider at launch
+instead of Anthropic Claude, due to no active Anthropic subscription.
+
+**Why Groq works:** OpenAI-compatible streaming API, generous free tier, ~2–4s
+generation vs ~10–15s for Claude. Output quality is very good for LinkedIn posts.
+
+**Migration checklist (when Anthropic subscription is active):**
+1. `npm uninstall groq-sdk && npm install @anthropic-ai/sdk`
+2. Restore `lib/ai/anthropic.ts` (or see `lib/ai/groq.ts` for the singleton pattern)
+3. Update `app/api/generate/route.ts` — use `anthropic.messages.stream()`
+4. Update `lib/env.ts` — `GROQ_API_KEY` → `ANTHROPIC_API_KEY` (`startsWith("sk-ant-")`)
+5. Update Vercel env var and `.env.local`
+6. Recommended model: `claude-sonnet-4-6` — better voice matching and nuance
+
+**Why Claude is the long-term target:** The voice exemplar injection (Phase 6)
+and winning recipe prompting is fine-tuned for Claude's instruction-following.
+LLaMA follows it well but Claude will handle the nuanced persona shaping better
+at scale.
+
+---
+
+## Streaming Strategy
+
+**Decision:** AI stream → Next.js Route Handler → browser via `ReadableStream`
++ `text/plain` chunked. The route handler exports `runtime = 'nodejs'` and
+`dynamic = 'force-dynamic'` to prevent Vercel edge buffering. Stream abort is
+wired to the request signal.
 
 ---
 

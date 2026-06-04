@@ -1,8 +1,10 @@
 import "server-only";
 import { z } from "zod";
 import { auth } from "@/auth";
-import { anthropic, GENERATION_MODEL } from "@/lib/ai/anthropic";
+import { groq, GENERATION_MODEL } from "@/lib/ai/groq";
 import { buildPrompt } from "@/lib/ai/promptBuilder";
+
+// TODO — switch back to Anthropic once subscription is active (see lib/ai/groq.ts for steps)
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,7 +21,7 @@ const schema = z.object({
   specifics: z.string().default(""),
 });
 
-// Simple in-memory rate limit — replaced with Postgres in Phase 5
+// Simple in-memory rate limit — replaced with Postgres in a future update
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const MAX_PER_DAY = 20;
 
@@ -47,40 +49,31 @@ export async function POST(request: Request) {
     return new Response("Invalid input", { status: 400 });
   }
 
-  const userId = session.user.email;
-  if (!checkRateLimit(userId)) {
+  if (!checkRateLimit(session.user.email)) {
     return new Response("Rate limit reached — max 20 generations per day", { status: 429 });
   }
 
   const { selections, topic, specifics } = parsed.data;
   const prompt = buildPrompt({ selections, topic, specifics, insights: null });
 
-  // Forward abort signal to Anthropic stream
-  const abortController = new AbortController();
-  request.signal.addEventListener("abort", () => abortController.abort());
-
   try {
-    const stream = await anthropic.messages.stream(
-      {
-        model: GENERATION_MODEL,
-        max_tokens: 1024,
-        system: prompt.system,
-        messages: [{ role: "user", content: prompt.userMessage }],
-      },
-      { signal: abortController.signal }
-    );
+    const stream = await groq.chat.completions.create({
+      model: GENERATION_MODEL,
+      max_tokens: 1024,
+      stream: true,
+      messages: [
+        { role: "system", content: prompt.system },
+        { role: "user", content: prompt.userMessage },
+      ],
+    });
 
     const encoder = new TextEncoder();
     const readable = new ReadableStream({
       async start(controller) {
         try {
           for await (const chunk of stream) {
-            if (
-              chunk.type === "content_block_delta" &&
-              chunk.delta.type === "text_delta"
-            ) {
-              controller.enqueue(encoder.encode(chunk.delta.text));
-            }
+            const text = chunk.choices[0]?.delta?.content ?? "";
+            if (text) controller.enqueue(encoder.encode(text));
           }
         } catch (e: unknown) {
           if ((e as Error)?.name !== "AbortError") controller.error(e);
@@ -89,16 +82,14 @@ export async function POST(request: Request) {
         }
       },
       cancel() {
-        abortController.abort();
+        stream.controller.abort();
       },
     });
 
-    // Also expose the built prompt so the client can show "see what I built"
     return new Response(readable, {
       headers: {
         "Content-Type": "text/plain; charset=utf-8",
         "Transfer-Encoding": "chunked",
-        "X-Prompt-System": encodeURIComponent(prompt.system.slice(0, 300)),
         "X-Prompt-User": encodeURIComponent(prompt.userMessage.slice(0, 500)),
       },
     });
