@@ -1,4 +1,6 @@
 import Image from "next/image";
+import { redirect } from "next/navigation";
+import { auth } from "@/auth";
 import { SignInButton } from "@/components/auth/SignInButton";
 
 const FEATURES = [
@@ -19,7 +21,10 @@ const FEATURES = [
   },
 ];
 
-export default function LandingPage() {
+export default async function LandingPage() {
+  const session = await auth();
+  if (session?.user) redirect("/compose");
+
   return (
     <main className="flex flex-col min-h-screen bg-bg">
       {/* Hero */}
