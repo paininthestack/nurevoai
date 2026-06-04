@@ -6,7 +6,7 @@ import { getAccessToken, buildPersonUrn, linkedInFetch } from "@/lib/linkedin/cl
 import { editDelta } from "@/lib/loop/editDelta";
 
 const schema = z.object({
-  postId: z.string().optional(),
+  postId: z.string().nullish(),
   selections: z.object({
     audience: z.string(),
     angle: z.string(),
