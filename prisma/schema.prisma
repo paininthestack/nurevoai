@@ -1,0 +1,104 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Auth tables ────────────────────────────────────────────────────────────
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
+  image         String?
+  linkedinSub   String?   // LinkedIn member ID — used to build Person URN
+  accounts      Account[]
+  sessions      Session[]
+  posts         Post[]
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+}
+
+model Account {
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?    // Unix timestamp — used for token refresh
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([provider, providerAccountId])
+}
+
+model Session {
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String
+  expires    DateTime
+
+  @@id([identifier, token])
+}
+
+// ─── Core loop ──────────────────────────────────────────────────────────────
+
+enum PostStatus {
+  DRAFT
+  POSTED
+}
+
+enum OutcomeLabel {
+  FLOP
+  OK
+  GOOD
+  TOOK_OFF
+}
+
+model Post {
+  id          String       @id @default(cuid())
+  userId      String
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  // Composer selections — { audience, angle, tone, goal, length }
+  selections  Json
+  topic       String?
+  specifics   String?
+
+  // The learning loop
+  draft       String       // original AI output
+  shipped     String       @default("") // final text the user actually posted
+  editDelta   Float        @default(0)  // 0..1 — 0 = identical, 1 = completely rewritten
+
+  // Publishing
+  status      PostStatus   @default(DRAFT)
+  linkedinUrn String?      // returned by LinkedIn UGC Posts API
+  permalink   String?      // https://www.linkedin.com/feed/update/{urn}
+
+  // Outcome capture
+  outcome     OutcomeLabel?
+  metrics     Json?        // { impressions?, reactions?, comments?, fetchedAt, source }
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}

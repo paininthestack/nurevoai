@@ -1,0 +1,48 @@
+<svg width="512" height="512" viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="s1" x1="54" y1="94" x2="72" y2="20" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#312E81"/>
+      <stop offset="0.4" stop-color="#7C3AED"/>
+      <stop offset="1" stop-color="#10B981"/>
+    </linearGradient>
+    <linearGradient id="s2" x1="66" y1="94" x2="48" y2="20" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#312E81"/>
+      <stop offset="0.4" stop-color="#7C3AED"/>
+      <stop offset="1" stop-color="#10B981"/>
+    </linearGradient>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="120" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#131326"/>
+      <stop offset="1" stop-color="#07070F"/>
+    </linearGradient>
+    <radialGradient id="gt" cx="0.5" cy="0.17" r="0.46">
+      <stop stop-color="#10B981" stop-opacity="0.3"/>
+      <stop offset="1" stop-color="#10B981" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="gb" cx="0.5" cy="0.83" r="0.36">
+      <stop stop-color="#4C1D95" stop-opacity="0.32"/>
+      <stop offset="1" stop-color="#4C1D95" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Background tile -->
+  <rect width="120" height="120" rx="26" fill="url(#bg)"/>
+  <rect x="0.75" y="0.75" width="118.5" height="118.5" rx="25.25" stroke="white" stroke-opacity="0.07" stroke-width="1.5"/>
+
+  <!-- Ambient glows -->
+  <rect width="120" height="120" rx="26" fill="url(#gt)"/>
+  <rect width="120" height="120" rx="26" fill="url(#gb)"/>
+
+  <!-- Strand 2 behind -->
+  <path d="M 66,94 C 82,76 34,44 48,20" stroke="url(#s2)" stroke-width="5.8" stroke-linecap="round" fill="none"/>
+  <!-- Strand 1 in front -->
+  <path d="M 54,94 C 38,76 86,44 72,20" stroke="url(#s1)" stroke-width="5.8" stroke-linecap="round" fill="none"/>
+
+  <!-- Top nodes — mint glow -->
+  <circle cx="48" cy="20" r="9" fill="#10B981" opacity="0.18"/>
+  <circle cx="72" cy="20" r="9" fill="#10B981" opacity="0.18"/>
+  <circle cx="48" cy="20" r="5" fill="#10B981"/>
+  <circle cx="72" cy="20" r="5" fill="#10B981"/>
+
+  <!-- Origin dot -->
+  <circle cx="60" cy="96" r="3.5" fill="#7C3AED" opacity="0.5"/>
+</svg>
