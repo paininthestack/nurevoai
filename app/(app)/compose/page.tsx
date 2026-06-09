@@ -1,10 +1,13 @@
 "use client";
 
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Chip } from "@/components/ui/Chip";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
+import { ImagePicker } from "@/components/compose/ImagePicker";
+import { JudgePanel } from "@/components/compose/JudgePanel";
+import { ProfileSetup } from "@/components/profile/ProfileSetup";
 import { editDelta } from "@/lib/loop/editDelta";
 import { DIMENSIONS } from "@/lib/compose/dimensions";
 import type { Selections, DimensionKey } from "@/lib/loop/types";
@@ -35,6 +38,10 @@ export default function ComposePage() {
   const [promptUser, setPromptUser] = useState("");
   const [promptOpen, setPromptOpen] = useState(false);
 
+  // Image state
+  const [imageSource, setImageSource] = useState<string | null>(null);
+  const [linkedinImageUrn, setLinkedinImageUrn] = useState<string | null>(null);
+
   // Post state (after saving to DB)
   const [postId, setPostId] = useState<string | null>(null);
   const [permalink, setPermalink] = useState<string | null>(null);
@@ -42,8 +49,28 @@ export default function ComposePage() {
   const [selectedOutcome, setSelectedOutcome] = useState<string | null>(null);
   const [savingOutcome, setSavingOutcome] = useState(false);
 
+  const [showProfileSetup, setShowProfileSetup] = useState(false);
+  const [profileDismissed, setProfileDismissed] = useState(false);
+  const [hasProfile, setHasProfile] = useState<boolean | null>(null);
+
   const abortRef = useRef<AbortController | null>(null);
   const deltaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // If this page loaded inside the LinkedIn OAuth popup, notify the opener and close
+  useEffect(() => {
+    if (window.opener && window.opener !== window) {
+      window.opener.postMessage("nurevo:auth:success", window.location.origin);
+      window.close();
+    }
+  }, []);
+
+  // Check if profile context exists
+  useEffect(() => {
+    fetch("/api/profile")
+      .then((r) => r.json())
+      .then((data) => setHasProfile(!!data?.context))
+      .catch(() => setHasProfile(false));
+  }, []);
 
   const allSelected = DIMENSIONS.every((d) => selections[d.key]);
 
@@ -124,10 +151,38 @@ export default function ComposePage() {
   async function publish() {
     setPublishing(true);
     try {
+      // If user has selected an image but it hasn't been uploaded to LinkedIn yet, do that first
+      let imageUrn = linkedinImageUrn;
+      let imageUrl: string | null = null;
+
+      if (imageSource && !imageUrn) {
+        try {
+          const prepRes = await fetch("/api/image/prepare", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ imageSource }),
+          });
+          if (prepRes.ok) {
+            const data = await prepRes.json();
+            imageUrn = data.linkedinImageUrn;
+            setLinkedinImageUrn(imageUrn);
+            // Store original URL (non-base64 only)
+            if (!imageSource.startsWith("data:")) imageUrl = imageSource;
+          }
+          // If image prep fails, we post without image rather than blocking publish
+        } catch {
+          // Non-fatal
+        }
+      }
+
       const res = await fetch("/api/publish", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ postId, selections, topic, specifics, draft, shipped }),
+        body: JSON.stringify({
+          postId, selections, topic, specifics, draft, shipped,
+          linkedinImageUrn: imageUrn,
+          imageUrl,
+        }),
       });
       if (!res.ok) throw new Error(await res.text());
       const data = await res.json();
@@ -164,18 +219,49 @@ export default function ComposePage() {
   function reset() {
     setStage("compose"); setDraft(""); setShipped(""); setDelta(0);
     setPromptOpen(false); setPostId(null); setPermalink(null); setSelectedOutcome(null);
+    setImageSource(null); setLinkedinImageUrn(null);
   }
 
   // ─────────────────────────────────────────────────────────────────────
 
   return (
     <div className="min-h-screen bg-bg px-4 py-6 md:px-8 md:py-8 max-w-2xl mx-auto">
+
+      {/* Profile setup modal */}
+      <AnimatePresence>
+        {showProfileSetup && (
+          <ProfileSetup
+            onComplete={() => { setShowProfileSetup(false); setHasProfile(true); }}
+            onDismiss={() => { setShowProfileSetup(false); setProfileDismissed(true); }}
+          />
+        )}
+      </AnimatePresence>
+
       <AnimatePresence mode="wait">
 
         {/* ── Compose ────────────────────────────────────────────────── */}
         {stage === "compose" && (
           <motion.div key="compose" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={spring} className="flex flex-col gap-5">
-            <h1 className="text-xl font-bold text-text">New post</h1>
+            <div className="flex items-center justify-between">
+              <h1 className="text-xl font-bold text-text">New post</h1>
+              {hasProfile === false && !profileDismissed && (
+                <button
+                  onClick={() => setShowProfileSetup(true)}
+                  className="text-xs text-violet hover:text-violet/80 transition-colors border border-violet/30 rounded-full px-3 py-1"
+                >
+                  + Add your context
+                </button>
+              )}
+              {hasProfile === true && (
+                <button
+                  onClick={() => setShowProfileSetup(true)}
+                  className="text-xs text-dim hover:text-text transition-colors"
+                  title="Update your profile context"
+                >
+                  ✎ Context
+                </button>
+              )}
+            </div>
 
             <div className="flex flex-col gap-3">
               {DIMENSIONS.map((dim) => (
@@ -237,6 +323,14 @@ export default function ComposePage() {
               <h2 className="text-text font-semibold">Your draft</h2>
               <div className="flex items-center gap-2">
                 <DeltaBadge delta={delta} />
+                <button
+                  onClick={generate}
+                  className="text-dim text-xs hover:text-violet transition-colors font-medium"
+                  title="Generate a new post with the same settings"
+                >
+                  ↺ Regenerate
+                </button>
+                <span className="text-border text-xs">·</span>
                 <button onClick={reset} className="text-dim text-xs hover:text-text transition-colors">← Start over</button>
               </div>
             </div>
@@ -246,6 +340,17 @@ export default function ComposePage() {
                 className="w-full bg-transparent text-text text-sm leading-relaxed focus:outline-none resize-none min-h-[220px]"
                 placeholder="Your post will appear here…" aria-label="Draft post — edit as needed" />
             </div>
+
+            <ImagePicker
+              postContent={shipped}
+              topic={topic}
+              onImageSourceChange={(src) => {
+                setImageSource(src);
+                if (!src) setLinkedinImageUrn(null);
+              }}
+            />
+
+            <JudgePanel text={shipped} />
 
             {promptUser && (
               <div className="border border-border rounded-[var(--radius-md)] overflow-hidden">

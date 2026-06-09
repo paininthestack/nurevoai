@@ -1,10 +1,12 @@
 import "server-only";
 import { z } from "zod";
 import { auth } from "@/auth";
-import { groq, GENERATION_MODEL } from "@/lib/ai/groq";
+import { db } from "@/lib/db";
+import { anthropic, GENERATION_MODEL } from "@/lib/ai/anthropic";
 import { buildPrompt } from "@/lib/ai/promptBuilder";
-
-// TODO — switch back to Anthropic once subscription is active (see lib/ai/groq.ts for steps)
+import { insights } from "@/lib/loop/insights";
+import type { PostInput } from "@/lib/loop/types";
+import type { Post } from "@prisma/client";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,7 +23,6 @@ const schema = z.object({
   specifics: z.string().default(""),
 });
 
-// Simple in-memory rate limit — replaced with Postgres in a future update
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const MAX_PER_DAY = 20;
 
@@ -37,6 +38,26 @@ function checkRateLimit(userId: string): boolean {
   return true;
 }
 
+function toPostInput(p: Post): PostInput {
+  const sel = p.selections as Record<string, string>;
+  return {
+    id: p.id,
+    selections: {
+      audience: sel.audience ?? "",
+      angle: sel.angle ?? "",
+      tone: sel.tone ?? "",
+      goal: sel.goal ?? "",
+      length: sel.length ?? "",
+    },
+    topic: p.topic,
+    draft: p.draft,
+    shipped: p.shipped,
+    editDelta: p.editDelta,
+    outcome: p.outcome as PostInput["outcome"],
+    createdAt: p.createdAt,
+  };
+}
+
 export async function POST(request: Request) {
   const session = await auth();
   if (!session?.user?.email) {
@@ -49,31 +70,61 @@ export async function POST(request: Request) {
     return new Response("Invalid input", { status: 400 });
   }
 
-  if (!checkRateLimit(session.user.email)) {
+  const user = await db.user.findUnique({
+    where: { email: session.user.email },
+    select: {
+      id: true,
+      profile: { select: { context: true } },
+    },
+  });
+  if (!user) return new Response("Unauthorized", { status: 401 });
+
+  if (!checkRateLimit(user.id)) {
     return new Response("Rate limit reached — max 20 generations per day", { status: 429 });
   }
 
+  // Fetch rated posts for learning loop
+  const ratedPosts = await db.post.findMany({
+    where: { userId: user.id, status: "POSTED", outcome: { not: null } },
+    orderBy: { createdAt: "asc" },
+    take: 50,
+  });
+  const insightsResult = ratedPosts.length >= 3 ? insights(ratedPosts.map(toPostInput)) : null;
+
   const { selections, topic, specifics } = parsed.data;
-  const prompt = buildPrompt({ selections, topic, specifics, insights: null });
+  const prompt = buildPrompt({
+    selections,
+    topic,
+    specifics,
+    insights: insightsResult,
+    profileContext: user.profile?.context ?? null,
+  });
+
+  const abortController = new AbortController();
+  request.signal.addEventListener("abort", () => abortController.abort());
 
   try {
-    const stream = await groq.chat.completions.create({
-      model: GENERATION_MODEL,
-      max_tokens: 1024,
-      stream: true,
-      messages: [
-        { role: "system", content: prompt.system },
-        { role: "user", content: prompt.userMessage },
-      ],
-    });
+    const stream = await anthropic.messages.stream(
+      {
+        model: GENERATION_MODEL,
+        max_tokens: 1024,
+        system: prompt.system,
+        messages: [{ role: "user", content: prompt.userMessage }],
+      },
+      { signal: abortController.signal }
+    );
 
     const encoder = new TextEncoder();
     const readable = new ReadableStream({
       async start(controller) {
         try {
           for await (const chunk of stream) {
-            const text = chunk.choices[0]?.delta?.content ?? "";
-            if (text) controller.enqueue(encoder.encode(text));
+            if (
+              chunk.type === "content_block_delta" &&
+              chunk.delta.type === "text_delta"
+            ) {
+              controller.enqueue(encoder.encode(chunk.delta.text));
+            }
           }
         } catch (e: unknown) {
           if ((e as Error)?.name !== "AbortError") controller.error(e);
@@ -82,7 +133,7 @@ export async function POST(request: Request) {
         }
       },
       cancel() {
-        stream.controller.abort();
+        abortController.abort();
       },
     });
 
@@ -91,6 +142,7 @@ export async function POST(request: Request) {
         "Content-Type": "text/plain; charset=utf-8",
         "Transfer-Encoding": "chunked",
         "X-Prompt-User": encodeURIComponent(prompt.userMessage.slice(0, 500)),
+        "X-Has-Profile": user.profile?.context ? "1" : "0",
       },
     });
   } catch (err: unknown) {

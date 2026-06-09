@@ -42,26 +42,17 @@ synchronously on the first API call after expiry.
 
 ---
 
-## AI Provider: Groq (temporary — migrate to Anthropic)
+## AI Provider: Anthropic Claude (`claude-sonnet-4-6`)
 
-**Decision:** Using **Groq** (`llama-3.3-70b-versatile`) as the AI provider at launch
-instead of Anthropic Claude, due to no active Anthropic subscription.
+**Decision:** Using **Anthropic Claude** (`claude-sonnet-4-6`) as the AI provider via
+`lib/ai/anthropic.ts` and `anthropic.messages.stream()`. Briefly ran on Groq
+(`llama-3.3-70b-versatile`) while no Anthropic subscription was active — that
+provider has been fully removed (`groq-sdk` uninstalled, `lib/ai/groq.ts` deleted,
+`GROQ_API_KEY` retired in favor of `ANTHROPIC_API_KEY`).
 
-**Why Groq works:** OpenAI-compatible streaming API, generous free tier, ~2–4s
-generation vs ~10–15s for Claude. Output quality is very good for LinkedIn posts.
-
-**Migration checklist (when Anthropic subscription is active):**
-1. `npm uninstall groq-sdk && npm install @anthropic-ai/sdk`
-2. Restore `lib/ai/anthropic.ts` (or see `lib/ai/groq.ts` for the singleton pattern)
-3. Update `app/api/generate/route.ts` — use `anthropic.messages.stream()`
-4. Update `lib/env.ts` — `GROQ_API_KEY` → `ANTHROPIC_API_KEY` (`startsWith("sk-ant-")`)
-5. Update Vercel env var and `.env.local`
-6. Recommended model: `claude-sonnet-4-6` — better voice matching and nuance
-
-**Why Claude is the long-term target:** The voice exemplar injection (Phase 6)
-and winning recipe prompting is fine-tuned for Claude's instruction-following.
-LLaMA follows it well but Claude will handle the nuanced persona shaping better
-at scale.
+**Why Claude:** The voice exemplar injection (Phase 6) and winning recipe prompting
+are fine-tuned for Claude's instruction-following — better persona shaping and
+nuance than LLaMA at scale.
 
 ---
 

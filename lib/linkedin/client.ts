@@ -70,19 +70,17 @@ export function buildPersonUrn(linkedinSub: string): string {
   return `urn:li:person:${linkedinSub}`;
 }
 
-export async function fetchEngagement(shareUrn: string): Promise<{ reactions: number; comments: number } | null> {
+// Fetch reaction + comment counts for a published post URN.
+// Returns null on 403 (self-serve tier restriction) or network error.
+export async function fetchEngagement(
+  shareUrn: string,
+  accessToken: string,
+): Promise<{ reactions: number; comments: number } | null> {
   try {
-    const userId = shareUrn.split(":").pop();
-    if (!userId) return null;
-
-    // Social actions endpoint — may return 403 on self-serve tier (see DECISIONS.md)
-    const res = await fetch(`${LINKEDIN_API}/v2/socialActions/${encodeURIComponent(shareUrn)}`, {
-      headers: {
-        "X-Restli-Protocol-Version": "2.0.0",
-        // Note: requires an access token — called from route handlers that already have one
-      },
-    });
-
+    const res = await linkedInFetch(
+      `/v2/socialActions/${encodeURIComponent(shareUrn)}`,
+      accessToken,
+    );
     if (!res.ok) return null;
     const data = await res.json();
     return {
@@ -91,6 +89,63 @@ export async function fetchEngagement(shareUrn: string): Promise<{ reactions: nu
     };
   } catch {
     return null;
+  }
+}
+
+// Register an image upload slot and return the upload URL + asset URN.
+export async function registerImageUpload(
+  personUrn: string,
+  accessToken: string,
+): Promise<{ uploadUrl: string; assetUrn: string } | null> {
+  try {
+    const res = await linkedInFetch(
+      "/v2/assets?action=registerUpload",
+      accessToken,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          registerUploadRequest: {
+            recipes: ["urn:li:digitalmediaRecipe:feedshare-image"],
+            owner: personUrn,
+            serviceRelationships: [
+              { relationshipType: "OWNER", identifier: "urn:li:userGeneratedContent" },
+            ],
+          },
+        }),
+      },
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    const uploadUrl =
+      data.value?.uploadMechanism?.[
+        "com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest"
+      ]?.uploadUrl;
+    const assetUrn = data.value?.asset;
+    if (!uploadUrl || !assetUrn) return null;
+    return { uploadUrl, assetUrn };
+  } catch {
+    return null;
+  }
+}
+
+// Upload binary image data to the pre-signed LinkedIn upload URL.
+export async function uploadImageBinary(
+  uploadUrl: string,
+  buffer: Buffer,
+  accessToken: string,
+): Promise<boolean> {
+  try {
+    const res = await fetch(uploadUrl, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/octet-stream",
+      },
+      body: buffer as unknown as BodyInit,
+    });
+    return res.ok || res.status === 201;
+  } catch {
+    return false;
   }
 }
 

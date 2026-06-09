@@ -20,6 +20,7 @@ export interface PromptInput {
   topic: string;
   specifics: string;
   insights: InsightsResult | null;
+  profileContext: string | null;
 }
 
 export interface BuiltPrompt {
@@ -28,7 +29,7 @@ export interface BuiltPrompt {
 }
 
 export function buildPrompt(input: PromptInput): BuiltPrompt {
-  const { selections, topic, specifics, insights } = input;
+  const { selections, topic, specifics, insights, profileContext } = input;
 
   const lines: string[] = [
     "Write a LinkedIn post with the following specification:",
@@ -42,6 +43,16 @@ export function buildPrompt(input: PromptInput): BuiltPrompt {
 
   if (topic) lines.push(`- Topic: ${topic}`);
   if (specifics) lines.push(`- Details / context: ${specifics}`);
+
+  // ── Author profile context ─────────────────────────────────────────────
+  if (profileContext) {
+    lines.push(
+      "",
+      "## About the author",
+      profileContext,
+      "Draw on their specific experience and expertise naturally — don't force it, but use it to make the post concrete and credible."
+    );
+  }
 
   // ── Learning loop injection (≥3 rated posts) ──────────────────────────
   if (insights && insights.winningRecipe && insights.ratedPostCount >= 3) {

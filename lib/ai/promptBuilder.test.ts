@@ -20,7 +20,7 @@ const emptyInsights: InsightsResult = {
 
 describe("buildPrompt", () => {
   it("includes all selections in the user message", () => {
-    const { userMessage } = buildPrompt({ selections, topic: "AI tools", specifics: "", insights: null });
+    const { userMessage } = buildPrompt({ selections, topic: "AI tools", specifics: "", insights: null, profileContext: null });
     expect(userMessage).toContain("founders");
     expect(userMessage).toContain("personal story");
     expect(userMessage).toContain("conversational");
@@ -33,13 +33,14 @@ describe("buildPrompt", () => {
       topic: "remote work",
       specifics: "we moved fully remote in 2024",
       insights: null,
+      profileContext: null,
     });
     expect(userMessage).toContain("remote work");
     expect(userMessage).toContain("we moved fully remote in 2024");
   });
 
   it("does NOT inject winning recipe when ratedPostCount < 3", () => {
-    const { userMessage } = buildPrompt({ selections, topic: "test", specifics: "", insights: emptyInsights });
+    const { userMessage } = buildPrompt({ selections, topic: "test", specifics: "", insights: emptyInsights, profileContext: null });
     expect(userMessage).not.toContain("worked best");
     expect(userMessage).not.toContain("Voice exemplars");
   });
@@ -51,7 +52,7 @@ describe("buildPrompt", () => {
       winningRecipe: { audience: "founders", tone: "conversational" },
       topPosts: [],
     };
-    const { userMessage } = buildPrompt({ selections, topic: "test", specifics: "", insights: insightsWithRecipe });
+    const { userMessage } = buildPrompt({ selections, topic: "test", specifics: "", insights: insightsWithRecipe, profileContext: null });
     expect(userMessage).toContain("worked best");
     expect(userMessage).toContain("founders");
     expect(userMessage).toContain("conversational");
@@ -75,19 +76,19 @@ describe("buildPrompt", () => {
         },
       ],
     };
-    const { userMessage } = buildPrompt({ selections, topic: "", specifics: "", insights: insightsWithPosts });
+    const { userMessage } = buildPrompt({ selections, topic: "", specifics: "", insights: insightsWithPosts, profileContext: null });
     expect(userMessage).toContain("Voice exemplars");
     expect(userMessage).toContain("This is my best post ever about leadership.");
   });
 
   it("returns a non-empty system prompt", () => {
-    const { system } = buildPrompt({ selections, topic: "", specifics: "", insights: null });
+    const { system } = buildPrompt({ selections, topic: "", specifics: "", insights: null, profileContext: null });
     expect(system.length).toBeGreaterThan(50);
     expect(system).toContain("LinkedIn");
   });
 
   it("always ends user message with instruction to write only the post", () => {
-    const { userMessage } = buildPrompt({ selections, topic: "test", specifics: "", insights: null });
+    const { userMessage } = buildPrompt({ selections, topic: "test", specifics: "", insights: null, profileContext: null });
     expect(userMessage).toContain("Write only the post text");
   });
 });

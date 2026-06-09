@@ -2,8 +2,9 @@ import "server-only";
 import { z } from "zod";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
-import { getAccessToken, buildPersonUrn, linkedInFetch } from "@/lib/linkedin/client";
+import { getAccessToken, buildPersonUrn, linkedInFetch, fetchEngagement } from "@/lib/linkedin/client";
 import { editDelta } from "@/lib/loop/editDelta";
+import { computeAutoOutcome } from "@/lib/loop/autoOutcome";
 
 const schema = z.object({
   postId: z.string().nullish(),
@@ -18,6 +19,8 @@ const schema = z.object({
   specifics: z.string().default(""),
   draft: z.string().min(1),
   shipped: z.string().min(1),
+  linkedinImageUrn: z.string().nullish(),
+  imageUrl: z.string().nullish(),
 });
 
 export async function POST(request: Request) {
@@ -56,7 +59,7 @@ export async function POST(request: Request) {
     }
   }
 
-  const { postId, selections, topic, specifics, draft, shipped } = parsed.data;
+  const { postId, selections, topic, specifics, draft, shipped, linkedinImageUrn, imageUrl } = parsed.data;
   const delta = editDelta(draft, shipped);
 
   let accessToken: string;
@@ -71,21 +74,32 @@ export async function POST(request: Request) {
 
   const personUrn = buildPersonUrn(user.linkedinSub!);
 
+  const hasImage = !!linkedinImageUrn;
+  const ugcPayload = {
+    author: personUrn,
+    lifecycleState: "PUBLISHED",
+    specificContent: {
+      "com.linkedin.ugc.ShareContent": {
+        shareCommentary: { text: shipped },
+        shareMediaCategory: hasImage ? "IMAGE" : "NONE",
+        ...(hasImage && {
+          media: [
+            {
+              status: "READY",
+              media: linkedinImageUrn,
+            },
+          ],
+        }),
+      },
+    },
+    visibility: {
+      "com.linkedin.ugc.MemberNetworkVisibility": "PUBLIC",
+    },
+  };
+
   const ugcResponse = await linkedInFetch("/v2/ugcPosts", accessToken, {
     method: "POST",
-    body: JSON.stringify({
-      author: personUrn,
-      lifecycleState: "PUBLISHED",
-      specificContent: {
-        "com.linkedin.ugc.ShareContent": {
-          shareCommentary: { text: shipped },
-          shareMediaCategory: "NONE",
-        },
-      },
-      visibility: {
-        "com.linkedin.ugc.MemberNetworkVisibility": "PUBLIC",
-      },
-    }),
+    body: JSON.stringify(ugcPayload),
   });
 
   if (!ugcResponse.ok) {
@@ -102,11 +116,16 @@ export async function POST(request: Request) {
     ? `https://www.linkedin.com/feed/update/${linkedinUrn}`
     : null;
 
+  const imageFields = {
+    ...(imageUrl ? { imageUrl } : {}),
+    ...(linkedinImageUrn ? { linkedinImageUrn } : {}),
+  };
+
   let post;
   if (postId) {
     post = await db.post.update({
       where: { id: postId, userId: user.id },
-      data: { shipped, editDelta: delta, status: "POSTED", linkedinUrn, permalink: permalink ?? undefined },
+      data: { shipped, editDelta: delta, status: "POSTED", linkedinUrn, permalink: permalink ?? undefined, ...imageFields },
     });
   } else {
     post = await db.post.create({
@@ -121,8 +140,37 @@ export async function POST(request: Request) {
         status: "POSTED",
         linkedinUrn,
         permalink: permalink ?? undefined,
+        ...imageFields,
       },
     });
+  }
+
+  // Fire-and-forget: fetch initial engagement immediately after publishing.
+  // LinkedIn may return 0 reactions right away — that's fine, the cron will update later.
+  // We don't await this so it doesn't slow down the publish response.
+  if (linkedinUrn) {
+    fetchEngagement(linkedinUrn, accessToken)
+      .then(async (engagement) => {
+        if (!engagement) return;
+        const history = await db.post.findMany({
+          where: { userId: user.id, status: "POSTED", reactions: { not: null }, id: { not: post.id } },
+          select: { reactions: true, commentsCount: true },
+        });
+        const autoOutcome = computeAutoOutcome(
+          { reactions: engagement.reactions, comments: engagement.comments },
+          history.map((h) => ({ reactions: h.reactions ?? 0, comments: h.commentsCount ?? 0 })),
+        );
+        await db.post.update({
+          where: { id: post.id },
+          data: {
+            reactions: engagement.reactions,
+            commentsCount: engagement.comments,
+            engagementSyncedAt: new Date(),
+            ...(post.outcome == null ? { outcome: autoOutcome } : {}),
+          },
+        });
+      })
+      .catch(() => null); // non-fatal
   }
 
   return Response.json({ post, permalink });

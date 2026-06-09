@@ -2,14 +2,11 @@ import "server-only";
 import { z } from "zod";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
-import { fetchEngagement } from "@/lib/linkedin/client";
+import { getAccessToken, fetchEngagement } from "@/lib/linkedin/client";
 
 const schema = z.object({
   postId: z.string().min(1),
   outcome: z.enum(["FLOP", "OK", "GOOD", "TOOK_OFF"]),
-  impressions: z.number().int().nonnegative().optional(),
-  reactions: z.number().int().nonnegative().optional(),
-  comments: z.number().int().nonnegative().optional(),
 });
 
 export async function POST(request: Request) {
@@ -20,30 +17,39 @@ export async function POST(request: Request) {
   const parsed = schema.safeParse(body);
   if (!parsed.success) return new Response("Invalid input", { status: 400 });
 
-  const { postId, outcome, impressions, reactions, comments } = parsed.data;
+  const { postId, outcome } = parsed.data;
+
+  const user = await db.user.findUnique({ where: { email: session.user.email } });
+  if (!user) return new Response("User not found", { status: 404 });
 
   const post = await db.post.findFirst({
-    where: { id: postId, user: { email: session.user.email } },
+    where: { id: postId, userId: user.id },
   });
   if (!post) return new Response("Post not found", { status: 404 });
 
-  // Attempt auto-fetch engagement if we have a LinkedIn URN
-  let autoMetrics: { reactions?: number; comments?: number } | null = null;
+  // Try auto-fetching engagement so metrics are immediately attached
+  let engagement: { reactions: number; comments: number } | null = null;
   if (post.linkedinUrn) {
-    autoMetrics = await fetchEngagement(post.linkedinUrn).catch(() => null);
+    try {
+      const token = await getAccessToken(user.id);
+      engagement = await fetchEngagement(post.linkedinUrn, token);
+    } catch {
+      // Non-fatal — just record the manual outcome
+    }
   }
-
-  const metrics = {
-    impressions,
-    reactions: autoMetrics?.reactions ?? reactions,
-    comments: autoMetrics?.comments ?? comments,
-    fetchedAt: new Date().toISOString(),
-    source: autoMetrics ? "auto" : "self-report",
-  };
 
   const updated = await db.post.update({
     where: { id: postId },
-    data: { outcome, metrics },
+    data: {
+      outcome,
+      ...(engagement
+        ? {
+            reactions: engagement.reactions,
+            commentsCount: engagement.comments,
+            engagementSyncedAt: new Date(),
+          }
+        : {}),
+    },
   });
 
   return Response.json(updated);

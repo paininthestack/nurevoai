@@ -19,6 +19,7 @@ model User {
   accounts      Account[]
   sessions      Session[]
   posts         Post[]
+  profile       UserProfile?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 }
@@ -59,6 +60,18 @@ model VerificationToken {
   @@id([identifier, token])
 }
 
+// ─── User profile / context ─────────────────────────────────────────────────
+
+model UserProfile {
+  id         String   @id @default(cuid())
+  userId     String   @unique
+  headline   String?  // from LinkedIn /v2/me
+  context    String?  // rich text extracted from resume — injected into every prompt
+  judgeGoal  String?  // what the user is optimising for (e.g. "get consulting leads")
+  updatedAt  DateTime @updatedAt
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
 // ─── Core loop ──────────────────────────────────────────────────────────────
 
 enum PostStatus {
@@ -95,8 +108,17 @@ model Post {
   permalink   String?      // https://www.linkedin.com/feed/update/{urn}
 
   // Outcome capture
-  outcome     OutcomeLabel?
-  metrics     Json?        // { impressions?, reactions?, comments?, fetchedAt, source }
+  outcome            OutcomeLabel?
+  metrics            Json?         // { impressions?, reactions?, comments?, fetchedAt, source }
+
+  // Auto-synced engagement (populated by cron job)
+  reactions          Int?
+  commentsCount      Int?
+  engagementSyncedAt DateTime?
+
+  // Image attached to the post
+  imageUrl           String?       // Pollinations URL or null
+  linkedinImageUrn   String?       // LinkedIn digitalmedia asset URN
 
   user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
 
